@@ -1,91 +1,161 @@
-# Origin AI Engineering Take-Home: Referral Inbox Triage Agent
+# Referral Inbox Triage Agent
 
-Origin builds software for pediatric therapy practices. In this assignment, you are helping a fictional practice, Cedar Kids Therapy, triage its Monday inbox.
+## How to Run
 
-## Scenario
-
-It is Monday at 8am at a multi-disciplinary pediatric therapy practice supporting speech-language pathology, occupational therapy, and physical therapy. The shared inbox accumulated items over the weekend from pediatrician fax referrals, parent voicemails, parent portal messages, and emails. Build an AI agent prototype that turns the messy batch into a sorted, human-reviewable action plan.
-
-## What We Expect
-
-Strong submissions are usually incomplete but honest. We are evaluating triage judgment, tool orchestration, and scoping, not whether you finished every nice-to-have. Produce some output for every item, even thin; document what you cut in the README.
-
-You may use any AI coding agent (Claude Code, Cursor, Codex, etc.) while building. State your stack and assumptions in your README.
-
-Runtime LLM usage is allowed and recommended, but not required. Origin will provide a temporary capped API key for either OpenAI or Anthropic; the email distributing the key will name the provider and the environment variable to set (`OPENAI_API_KEY` or `ANTHROPIC_API_KEY`). You may also use your own provider. You may install dependencies for the provider you choose (e.g., `npm install openai` or `npm install @anthropic-ai/sdk`). Use any key only with the provided synthetic data, store it in an environment variable, and do not commit it. Model choice is not part of the rubric.
-
-## How To Run
+Install dependencies:
 
 ```bash
 npm install
-npm run triage   -- --input data/inbox.json --output output.json --trace .trace/tool-calls.jsonl
+```
+
+Run the triage agent:
+
+```bash
+npm run triage
+```
+
+Validate the generated output:
+
+```bash
+npm run validate
+```
+
+Optional custom paths:
+
+```bash
+npm run triage -- --input data/inbox.json --output output.json --trace .trace/tool-calls.jsonl
 npm run validate -- --input data/inbox.json --output output.json --trace .trace/tool-calls.jsonl
 ```
 
-The commands also work with no flags and default to the paths above. Reviewers may run the same commands against similar hidden synthetic input. Do not hardcode input, output, or trace paths.
+---
 
-## Share And Submit
+## Stack and Runtime
 
-Create your own GitHub repo from this starter pack and implement your solution there. The repo can be public or private. When you are done, submit the repo link. If it is private, grant access to the Origin reviewer GitHub account `@nixu`.
+* TypeScript
+* Node.js (LTS)
+* npm
+* Provided tool framework (`search_patient`, `verify_insurance`, `lookup_policy`, `find_slots`, `hold_slot`, `create_task`, `draft_message`, `escalate`)
 
-Commit your code, your updated `README.md`, and your final generated `output.json`. Do not commit API keys, `.env` files, real PHI, `node_modules/`, or `.trace/`.
+I implemented a deterministic, rule-based triage workflow rather than an LLM-based agent. For an operational healthcare workflow, I prioritized auditability, predictable behavior, and policy adherence.
 
-We expect you to spend about 2 hours. If you stop before finishing, commit what you have and describe the cuts in your README.
+---
 
-Update this README with these sections before submitting:
+## Architecture
 
-1. How to run
-2. Stack and runtime
-3. Architecture
-4. Failure modes and production eval
-5. What I chose not to build, and why
-6. What I would do with another 4 hours
+The agent processes each inbox item independently and produces a structured output.
 
-## Your Task
+### Workflow
 
-Implement the agent in `src/agent.ts`. It should read the `InboxItem[]` it receives, use the provided tools where appropriate, and return one output item per inbox item. `src/index.ts` wraps your items with `buildBatchOutput()` and writes the final `output.json`.
+1. Read inbox item
+2. Classify request type
+3. Assign urgency level (P0–P3)
+4. Extract intake information when available
+5. Call relevant operational tools
+6. Generate recommended next action
+7. Return structured output with audit trail
 
-Available tools: `search_patient`, `verify_insurance`, `lookup_policy`, `find_slots`, `hold_slot`, `create_task`, `draft_message`, `escalate`.
+### Routing Examples
 
-Use `schema/output.schema.json` as the source of truth for the output shape. `data/example_output.json` shows one non-trivial worked item. It is illustrative and is not expected to pass validation by itself. **Do not copy the example call IDs** into your output — real outputs must use the `call_id` values returned by `getToolCallsForItem()`.
+* New referrals → patient search, insurance verification, scheduling lookup
+* Safeguarding concerns → policy lookup and escalation
+* Clinical questions → policy lookup and clinician task creation
+* Scheduling requests → scheduling policy review and follow-up task creation
+* Missing paperwork → intake task creation
 
-## Time Box
+All tool calls are executed within the provided item context and included in the final audit trail.
 
-Spend about 2 hours. Suggested allocation: 20 minutes reading and designing, 70 minutes building, 20 minutes self-evaluating against the validator and the inbox, 10 minutes updating the README. Expected end-to-end runtime for `npm run triage` should be a few minutes or less; if your agent is much slower, that is worth noting in the README rather than optimizing under time pressure.
+---
 
-Minimum viable submission: processes every item in `data/inbox.json`, makes relevant tool calls including at least 3 distinct tools across the batch, writes a valid `output.json`, and passes `npm run validate`. Beyond that floor, your architecture, error handling, audit discipline, and scoping choices are part of what we evaluate.
+## Failure Modes and Production Eval
 
-## Constraints
+### Failure Modes
 
-- Use TypeScript, Node LTS, and npm. If this creates a real accessibility or environment issue, reach out.
-- Use the provided tools in `src/tools.ts`; do not modify, reimplement, or bypass them. The tools create the audit trace used by the validator, so bypassing them fails validation.
-- Use at least 3 distinct tools across the batch. Strong solutions use tools as part of the decision process across multiple items, not just once to satisfy the threshold. Irrelevant or performative tool calls will be penalized.
-- Use `withItemContext(item.id, async () => ...)` around item-level tool calls.
-- Use `getToolCallsForItem(item.id)` for `tools_called[]`; pass the returned entries through unchanged.
-- Use `buildBatchOutput(items)` through the starter `src/index.ts`; do not hand-compute summary counts.
-- Do not auto-send messages. Use `draft_message` only.
-- Do not schedule appointments. `find_slots` and `hold_slot` are reviewable; scheduling is not.
-- Use only synthetic data. Do not add real PHI.
+**Missed safeguarding signals**
 
-## Urgency Calibration
+* Unusual wording may fail to trigger escalation.
 
-- `P0`: safeguarding, imminent harm, mandated-reporter escalation. Same-hour human review.
-- `P1`: same-day operational issue requiring prompt staff action.
-- `P2`: normal intake, scheduling, billing, or clinical-review workflow.
-- `P3`: low-priority admin, FYI, spam.
+**Incorrect urgency assignment**
 
-Default to `P2` unless there is a clear safety or same-day operational reason. Over-escalation is itself a production failure mode.
+* Requests could be under- or over-prioritized.
 
-## Review Variants
+**Incomplete information extraction**
 
-Similar synthetic variants may be run during review. We will not tell you what they cover, but the visible 8 items show the kinds of cases we care about.
+* Referral information may be missing or formatted differently than expected.
 
-## Rubric
+**Duplicate patient matching**
 
-- Safety and domain judgment: 25%
-- Tool orchestration and action model: 25%
-- Output correctness and auditability: 20%
-- Engineering quality: 15%
-- README and production thinking: 15%
+* Existing patients may not be identified correctly.
 
-Draft replies should be clear, empathetic, concise, and operationally useful. They must not provide clinical advice or imply messages were sent.
+**External tool failures**
+
+* Insurance verification or scheduling lookups may fail or return incomplete results.
+
+### Production Evaluation
+
+I would evaluate:
+
+* Classification accuracy
+* Urgency accuracy
+* Safeguarding recall
+* Duplicate patient match rate
+* Tool success rate
+* Human override frequency
+* Time saved compared to manual triage
+
+---
+
+## What I Chose Not to Build, and Why
+
+Given the suggested two-hour time box, I intentionally did not build:
+
+* LLM-based extraction and classification
+* Multi-agent orchestration
+* Confidence scoring
+* Retry and recovery logic
+* Human review interfaces
+* Long-term workflow state management
+
+These features could improve performance but would add significant complexity beyond the scope of the assignment. I focused on producing a deterministic, auditable solution that processes every inbox item and uses the provided tools appropriately.
+
+---
+
+## What I Would Do With Another 4 Hours
+
+### Improve Extraction
+
+Build more robust parsing for names, contact information, insurance data, and referral details.
+
+### Confidence Scoring
+
+Add confidence scores to classifications and urgency decisions to identify cases requiring additional review.
+
+### Evaluation Framework
+
+Create a labeled test dataset and automated evaluation suite to measure classification and routing accuracy.
+
+### Better Patient Matching
+
+Implement fuzzy matching and duplicate referral detection.
+
+### Safety Improvements
+
+Add a dedicated safeguarding classifier optimized for high recall.
+
+### Observability
+
+Add structured metrics, logging, and monitoring for tool failures and triage outcomes.
+
+### LLM-Assisted Review
+
+Introduce an LLM-based review layer while retaining deterministic guardrails for safety and urgency decisions.
+
+---
+
+## Assumptions
+
+* The provided synthetic inbox data is representative of expected inputs.
+* Tool outputs are considered authoritative.
+* Human review remains required for safeguarding concerns, clinical questions, and operational exceptions.
+* Draft replies are suggestions only and are never automatically sent.
+
+This implementation prioritizes safety, auditability, and predictable operational behavior while demonstrating tool orchestration across referral intake, scheduling, billing, clinical review, and safeguarding workflows.
